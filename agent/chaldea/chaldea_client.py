@@ -75,8 +75,13 @@ def fetch_teams_by_quest(quest_id: int, phase: Optional[int] = None, limit: int 
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         req = urllib.request.Request(url, headers={"User-Agent": "MaaFgo/1.0"})
-        with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+        resp = urllib.request.urlopen(req, timeout=15, context=ctx)
+        try:
             data = json.loads(resp.read().decode("utf-8"))
+        finally:
+            close = getattr(resp, "close", None)
+            if callable(close):
+                close()
         teams = [_normalize_team(team) for team in data.get("data", [])]
         logger.info(f"[Chaldea] 获取到 {len(teams)} 个队伍")
         return teams
@@ -99,8 +104,13 @@ def fetch_team_by_id(team_id: int) -> Optional[dict]:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         req = urllib.request.Request(url, headers={"User-Agent": "MaaFgo/1.0"})
-        with urllib.request.urlopen(req, timeout=15, context=ctx) as resp:
+        resp = urllib.request.urlopen(req, timeout=15, context=ctx)
+        try:
             return _normalize_team(json.loads(resp.read().decode("utf-8")))
+        finally:
+            close = getattr(resp, "close", None)
+            if callable(close):
+                close()
     except Exception as e:
         logger.error(f"[Chaldea] 队伍API请求失败: {e}")
         return None
