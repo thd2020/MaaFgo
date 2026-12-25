@@ -65,94 +65,6 @@ jobs:
       is_prerelease: ${{ steps.set_tag.outputs.is_prerelease }}
       repo_name: ${{ steps.set_tag.outputs.repo_name }}
 
-  build-mxu-gui-macos:
-    name: Build MXU GUI (macos-aarch64)
-    runs-on: macos-latest
-    steps:
-      - name: Checkout MXU-scan_select-
-        uses: actions/checkout@v6
-        with:
-          repository: xlxyvergil/MXU-scan_select-
-          ref: v1.13.9
-          path: mxu-src
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.28.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: "pnpm"
-          cache-dependency-path: mxu-src/pnpm-lock.yaml
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "mxu-src/src-tauri -> target"
-          shared-key: "mxu-macos-aarch64"
-          cache-on-failure: true
-
-      - name: Enable MaaFGO battle editor shortcut on macOS
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          use_editor = Path("mxu-src/src/components/skins/useBattleEditor.ts")
-          src = use_editor.read_text("utf-8")
-          old = "backendOS === 'windows' &&"
-          new = "(backendOS === 'windows' || backendOS === 'macos') &&"
-          assert old in src, "Expected windows-only guard in useBattleEditor.ts"
-          use_editor.write_text(src.replace(old, new, 1), "utf-8")
-
-          shortcut = Path("mxu-src/src/components/skins/BbDubaiEditorShortcut.tsx")
-          src2 = shortcut.read_text("utf-8")
-          old_import = "import { isTauri } from '@/utils/paths';"
-          new_import = "import { useAppStore } from '@/stores/appStore';\nimport { isTauri } from '@/utils/paths';"
-          assert old_import in src2, "Expected isTauri import in BbDubaiEditorShortcut.tsx"
-          src2 = src2.replace(old_import, new_import, 1)
-          old_hook = "const [opening, setOpening] = useState(false);"
-          new_hook = "const backendOS = useAppStore((state) => state.backendOS);\n  const [opening, setOpening] = useState(false);"
-          assert old_hook in src2, "Expected state hook in BbDubaiEditorShortcut.tsx"
-          src2 = src2.replace(old_hook, new_hook, 1)
-          old_link = "openLocalContentLink('./打开编队编辑器.cmd'"
-          new_link = "openLocalContentLink(backendOS === 'macos' ? './打开编队编辑器.command' : './打开编队编辑器.cmd'"
-          assert old_link in src2, "Expected .cmd link in BbDubaiEditorShortcut.tsx"
-          shortcut.write_text(src2.replace(old_link, new_link, 1), "utf-8")
-          PY
-
-      - name: Install frontend dependencies
-        working-directory: mxu-src
-        run: pnpm install --frozen-lockfile --ignore-scripts
-
-      - name: Build MXU macOS app bundle
-        working-directory: mxu-src
-        run: pnpm tauri build --bundles app --target aarch64-apple-darwin
-
-      - name: Package MXU macOS app bundle
-        run: |
-          APP_PATH="mxu-src/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/mxu.app"
-          test -x "$APP_PATH/Contents/MacOS/mxu"
-          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw "$APP_PATH/Contents/Info.plist")
-          test "$BUNDLE_ID" = "com.misteo.mxu"
-          mkdir -p mxu-out
-          tar -czf mxu-out/MXU-macos-aarch64.tar.gz -C "$(dirname "$APP_PATH")" mxu.app
-          ls -lh mxu-out/MXU-macos-aarch64.tar.gz
-
-      - name: Upload MXU macOS GUI artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: MXU-macos-aarch64
-          path: mxu-out/MXU-macos-aarch64.tar.gz
-          compression-level: 0
-
   build-mxu:
     env:
       repo_name: ${{ needs.meta.outputs.repo_name }}
@@ -167,13 +79,13 @@ jobs:
             platform: win
             arch: x86_64
             py_arch: amd64
-          - os: macos-latest
+          - os: macos-15
             platform: macos
             arch: aarch64
             py_arch: arm64
     runs-on: ${{ matrix.os }}
     name: Build MXU (${{ matrix.platform }}-${{ matrix.arch }})
-    needs: [meta, build-mxu-gui-macos]
+    needs: meta
 
     steps:
       - name: Check-out repository
@@ -241,19 +153,94 @@ jobs:
           rm -f "${ARCHIVE_FILE_PATH}"
           echo "Archive cleanup command executed for MXU."
 
-      - name: Download MXU GUI artifact (macOS)
+      - name: Checkout MXU-scan_select- (macOS)
         if: matrix.platform == 'macos'
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/checkout@v6
         with:
-          name: MXU-macos-${{ matrix.arch }}
-          path: MXU
+          repository: xlxyvergil/MXU-scan_select-
+          ref: v1.13.9
+          path: mxu-src
 
-      - name: Extract MXU app bundle (macOS)
+      - name: Setup pnpm (macOS)
+        if: matrix.platform == 'macos'
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - name: Setup Node.js for MXU (macOS)
+        if: matrix.platform == 'macos'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "pnpm"
+          cache-dependency-path: mxu-src/pnpm-lock.yaml
+
+      - name: Setup Rust (macOS)
+        if: matrix.platform == 'macos'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust cache (macOS)
+        if: matrix.platform == 'macos'
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "mxu-src/src-tauri -> target"
+          shared-key: "mxu-macos-aarch64"
+          cache-on-failure: true
+
+      - name: Enable MaaFGO battle editor shortcut on macOS
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          tar -xzf "MXU/MXU-macos-${{ matrix.arch }}.tar.gz" -C MXU
-          rm -f "MXU/MXU-macos-${{ matrix.arch }}.tar.gz"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          use_editor = Path("mxu-src/src/components/skins/useBattleEditor.ts")
+          src = use_editor.read_text("utf-8")
+          old = "backendOS === 'windows' &&"
+          new = "(backendOS === 'windows' || backendOS === 'macos') &&"
+          assert old in src, "Expected windows-only guard in useBattleEditor.ts"
+          use_editor.write_text(src.replace(old, new, 1), "utf-8")
+
+          shortcut = Path("mxu-src/src/components/skins/BbDubaiEditorShortcut.tsx")
+          src2 = shortcut.read_text("utf-8")
+          old_import = "import { isTauri } from '@/utils/paths';"
+          new_import = "import { useAppStore } from '@/stores/appStore';\nimport { isTauri } from '@/utils/paths';"
+          assert old_import in src2, "Expected isTauri import in BbDubaiEditorShortcut.tsx"
+          src2 = src2.replace(old_import, new_import, 1)
+          old_hook = "const [opening, setOpening] = useState(false);"
+          new_hook = "const backendOS = useAppStore((state) => state.backendOS);\n  const [opening, setOpening] = useState(false);"
+          assert old_hook in src2, "Expected state hook in BbDubaiEditorShortcut.tsx"
+          src2 = src2.replace(old_hook, new_hook, 1)
+          old_link = "openLocalContentLink('./打开编队编辑器.cmd'"
+          new_link = "openLocalContentLink(backendOS === 'macos' ? './打开编队编辑器.command' : './打开编队编辑器.cmd'"
+          assert old_link in src2, "Expected .cmd link in BbDubaiEditorShortcut.tsx"
+          shortcut.write_text(src2.replace(old_link, new_link, 1), "utf-8")
+          PY
+
+      - name: Install MXU frontend dependencies (macOS)
+        if: matrix.platform == 'macos'
+        working-directory: mxu-src
+        shell: bash
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build MXU macOS app bundle
+        if: matrix.platform == 'macos'
+        working-directory: mxu-src
+        shell: bash
+        run: pnpm tauri build --bundles app --target aarch64-apple-darwin
+
+      - name: Stage MXU macOS app bundle
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          APP_PATH="mxu-src/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/mxu.app"
+          test -x "$APP_PATH/Contents/MacOS/mxu"
+          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw "$APP_PATH/Contents/Info.plist")
+          test "$BUNDLE_ID" = "com.misteo.mxu"
+          mkdir -p MXU
+          cp -a "$APP_PATH" MXU/mxu.app
           test -x "MXU/mxu.app/Contents/MacOS/mxu"
 
       - name: Setup Embed Python
