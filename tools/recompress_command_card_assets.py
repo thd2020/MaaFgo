@@ -132,6 +132,7 @@ def stage(project, source_index, run, workers=4):
 
 
 def deploy(project, run):
+    project = Path(project).resolve()
     report = json.loads((run / 'report.json').read_text('utf8'))
     if Path(report['project']).resolve() != project or report['status'] != 'staged':
         raise ValueError('Run project/status does not match a staged transaction')
