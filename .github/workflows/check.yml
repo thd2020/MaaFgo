@@ -72,7 +72,7 @@ jobs:
         if: matrix.suite == 'component'
         run: python tests/run_maa_battle_editor_integration.py
   regression-macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

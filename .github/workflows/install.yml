@@ -79,7 +79,7 @@ jobs:
             platform: win
             arch: x86_64
             py_arch: amd64
-          - os: macos-15
+          - os: macos-15-intel
             platform: macos
             arch: aarch64
             py_arch: arm64
@@ -243,6 +243,12 @@ jobs:
           cp -a "$APP_PATH" MXU/mxu.app
           test -x "MXU/mxu.app/Contents/MacOS/mxu"
 
+      - name: Setup Host Python (macOS)
+        if: matrix.platform == 'macos'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Setup Embed Python
         shell: bash
         run: |
@@ -259,9 +265,21 @@ jobs:
             ./install/python/python.exe install/python/get-pip.py
             ./install/python/python.exe -m pip install --upgrade pip
             ./install/python/python.exe -m pip install -r requirements.txt
-          else
+          elif [ "$(uname -m)" = "arm64" ]; then
             ./install/python/bin/python3 -m pip install --upgrade pip
             ./install/python/bin/python3 -m pip install -r requirements.txt
+          else
+            SITE_PACKAGES=$(find install/python/lib -maxdepth 2 -type d -name site-packages | head -n 1)
+            test -d "$SITE_PACKAGES"
+            python3 -m pip install --upgrade pip
+            python3 -m pip install \
+              --target "$SITE_PACKAGES" \
+              --platform macosx_14_0_arm64 \
+              --python-version 3.12 \
+              --implementation cp \
+              --abi cp312 \
+              --only-binary=:all: \
+              -r requirements.txt
           fi
 
       - name: Setup Node for battle editor
@@ -283,18 +301,19 @@ jobs:
           if [ "${{ matrix.platform }}" = "win" ]; then
             ./install/python/python.exe tools/install-MXU.py "${{ env.tag }}"
           else
-            ./install/python/bin/python3 tools/install-MXU.py "${{ env.tag }}"
+            python3 tools/install-MXU.py "${{ env.tag }}"
           fi
 
       - name: Verify shared MaaFramework runtime
         shell: bash
         run: |
-          if [ "${{ matrix.platform }}" = "win" ]; then
-            PY="./install-mxu/python/python.exe"
-          else
-            PY="./install-mxu/python/bin/python3"
-          fi
-          env -u MAAFW_BINARY_PATH "$PY" -B -c '
+          if [ "${{ matrix.platform }}" = "win" ] || [ "$(uname -m)" = "arm64" ]; then
+            if [ "${{ matrix.platform }}" = "win" ]; then
+              PY="./install-mxu/python/python.exe"
+            else
+              PY="./install-mxu/python/bin/python3"
+            fi
+            env -u MAAFW_BINARY_PATH "$PY" -B -c '
           import os
           import sys
           from pathlib import Path
@@ -317,6 +336,46 @@ jobs:
           assert AgentServer is not None
           print("Verified MaaFramework", actual_version, "at", shared_dir)
           '
+          else
+            python3 - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          root = Path("install-mxu").resolve()
+          site_packages = next(root.glob("python/lib/python3.*/site-packages"))
+          assert (site_packages / "sitecustomize.py").is_file()
+          assert not (site_packages / "maa/bin").exists(), "maafw wheel bin should be deduplicated"
+          assert (root / "打开编队编辑器.command").is_file()
+
+          interface = json.loads((root / "interface.json").read_text("utf-8"))
+          assert interface["agent"]["child_exec"] == "./python/bin/python3"
+
+          def assert_arm64(path: Path):
+              archs = subprocess.check_output(["lipo", "-archs", str(path)], text=True).split()
+              assert "arm64" in archs, f"{path} missing arm64 slice: {archs}"
+
+          for binary in (
+              Path("MXU/mxu.app/Contents/MacOS/mxu"),
+              root / "python/bin/python3",
+              root / "maafw/libMaaFramework.dylib",
+              root / "maafw/libMaaAgentServer.dylib",
+          ):
+              assert binary.is_file(), f"missing binary: {binary}"
+              assert_arm64(binary)
+
+          for pkg in ("cv2", "highspy", "numpy", "onnxruntime", "PIL", "psutil"):
+              native = [
+                  p for p in (site_packages / pkg).rglob("*")
+                  if p.is_file() and not p.is_symlink() and p.suffix in (".so", ".dylib")
+              ]
+              assert native, f"expected native extensions for {pkg}"
+              for ext in native:
+                  assert_arm64(ext)
+
+          print("Verified cross-built arm64 bundle layout and Mach-O slices at", root)
+          PY
+          fi
 
       - name: Copy MXU executable
         shell: bash
