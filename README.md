@@ -5,8 +5,10 @@
 
 # MaaFgo
 
+> 2026-12-25（Fork `thd` 分支）：新增 macOS Apple Silicon 原生打包与运行时支持（详见 [macOS 使用说明](./docs/macOS使用说明.md)）、修复地图导航/BBC TCP 帧同步/羁绊库存并发锁与编辑服务生命周期问题，并配置每日上游同步。
+
 基于图像识别的 FGO 自动化助手，支持原生自动战斗、自动编队和日常养成。<br>
-提供 Windows 桌面版与 Android 测试版，支持国服与日服资源。<br>
+提供 Windows / macOS（Apple Silicon）桌面版与 Android 测试版，支持国服与日服资源。<br>
 由 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 强力驱动。<br>
 <a href="https://github.com/xlxyvergil/MaaFgo" target="_blank" style="font-weight: bold;">🔗 项目仓库</a><br>
 🌟 觉得好用就在仓库右上角点个 Star 吧 🌟
@@ -15,7 +17,7 @@
 
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white">
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20Android-blueviolet">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Android-blueviolet">
   <img alt="license" src="https://img.shields.io/github/license/xlxyvergil/MaaFgo">
   <br>
   <img alt="commit" src="https://img.shields.io/github/commit-activity/m/xlxyvergil/MaaFgo">
@@ -35,6 +37,7 @@
 | 设备 | 下载文件 |
 | --- | --- |
 | Windows 电脑（x86_64） | `MaaFgo-win-x86_64-<版本号>-MXU.zip`，解压后运行 |
+| macOS（Apple Silicon） | `MaaFgo-macos-aarch64-<版本号>-MXU.tar.gz`，解压后执行 `xattr -cr` 再启动 `MaaFgo.app`（[macOS 使用说明](./docs/macOS使用说明.md)） |
 | Android 手机（测试版） | `MaaFGO-android-arm64-v8a-<版本号>.apk` |
 | MuMu 12 等 x86_64 模拟器（Android 测试版） | `MaaFGO-android-x86_64-<版本号>.apk` |
 
