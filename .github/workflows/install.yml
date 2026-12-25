@@ -9,10 +9,12 @@ on:
       - ".github/workflows/install.yml"
       - ".github/workflows/android.yml"
       - "requirements-maafw.txt"
+      - "requirements.txt"
       - "assets/**"
       - "web/battle-editor/**"
       - "extras/support-ce/**"
       - "打开编队编辑器.cmd"
+      - "打开编队编辑器.command"
       - "**.py"
   workflow_dispatch:
 
@@ -39,13 +41,13 @@ jobs:
             fi
             tag=$(date "+$tag-%y%m%d-$(git rev-parse --short HEAD)")
           fi
-      
+
           if ! $($is_release) ; then
             prefix=${tag%-*-*}
             suffix=${tag#$prefix-}
             tag="$prefix-ci.$suffix"
           fi
-      
+
           # 检查是否为预发布版本
           is_prerelease=false
           if [[ $tag =~ .*alpha.* || $tag =~ .*beta.* || $tag =~ .*rc.* || $tag =~ .*dev.* || $tag =~ .*-ci.* ]]; then
@@ -63,6 +65,94 @@ jobs:
       is_prerelease: ${{ steps.set_tag.outputs.is_prerelease }}
       repo_name: ${{ steps.set_tag.outputs.repo_name }}
 
+  build-mxu-gui-macos:
+    name: Build MXU GUI (macos-aarch64)
+    runs-on: macos-14
+    steps:
+      - name: Checkout MXU-scan_select-
+        uses: actions/checkout@v6
+        with:
+          repository: xlxyvergil/MXU-scan_select-
+          ref: v1.13.9
+          path: mxu-src
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "pnpm"
+          cache-dependency-path: mxu-src/pnpm-lock.yaml
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "mxu-src/src-tauri -> target"
+          shared-key: "mxu-macos-aarch64"
+          cache-on-failure: true
+
+      - name: Enable MaaFGO battle editor shortcut on macOS
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          use_editor = Path("mxu-src/src/components/skins/useBattleEditor.ts")
+          src = use_editor.read_text("utf-8")
+          old = "backendOS === 'windows' &&"
+          new = "(backendOS === 'windows' || backendOS === 'macos') &&"
+          assert old in src, "Expected windows-only guard in useBattleEditor.ts"
+          use_editor.write_text(src.replace(old, new, 1), "utf-8")
+
+          shortcut = Path("mxu-src/src/components/skins/BbDubaiEditorShortcut.tsx")
+          src2 = shortcut.read_text("utf-8")
+          old_import = "import { isTauri } from '@/utils/paths';"
+          new_import = "import { useAppStore } from '@/stores/appStore';\nimport { isTauri } from '@/utils/paths';"
+          assert old_import in src2, "Expected isTauri import in BbDubaiEditorShortcut.tsx"
+          src2 = src2.replace(old_import, new_import, 1)
+          old_hook = "const [opening, setOpening] = useState(false);"
+          new_hook = "const backendOS = useAppStore((state) => state.backendOS);\n  const [opening, setOpening] = useState(false);"
+          assert old_hook in src2, "Expected state hook in BbDubaiEditorShortcut.tsx"
+          src2 = src2.replace(old_hook, new_hook, 1)
+          old_link = "openLocalContentLink('./打开编队编辑器.cmd'"
+          new_link = "openLocalContentLink(backendOS === 'macos' ? './打开编队编辑器.command' : './打开编队编辑器.cmd'"
+          assert old_link in src2, "Expected .cmd link in BbDubaiEditorShortcut.tsx"
+          shortcut.write_text(src2.replace(old_link, new_link, 1), "utf-8")
+          PY
+
+      - name: Install frontend dependencies
+        working-directory: mxu-src
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build MXU macOS app bundle
+        working-directory: mxu-src
+        run: pnpm tauri build --bundles app --target aarch64-apple-darwin
+
+      - name: Package MXU macOS app bundle
+        run: |
+          APP_PATH="mxu-src/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/mxu.app"
+          test -x "$APP_PATH/Contents/MacOS/mxu"
+          BUNDLE_ID=$(plutil -extract CFBundleIdentifier raw "$APP_PATH/Contents/Info.plist")
+          test "$BUNDLE_ID" = "com.misteo.mxu"
+          mkdir -p mxu-out
+          tar -czf mxu-out/MXU-macos-aarch64.tar.gz -C "$(dirname "$APP_PATH")" mxu.app
+          ls -lh mxu-out/MXU-macos-aarch64.tar.gz
+
+      - name: Upload MXU macOS GUI artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: MXU-macos-aarch64
+          path: mxu-out/MXU-macos-aarch64.tar.gz
+          compression-level: 0
+
   build-mxu:
     env:
       repo_name: ${{ needs.meta.outputs.repo_name }}
@@ -76,9 +166,14 @@ jobs:
           - os: windows-2025
             platform: win
             arch: x86_64
+            py_arch: amd64
+          - os: macos-14
+            platform: macos
+            arch: aarch64
+            py_arch: arm64
     runs-on: ${{ matrix.os }}
     name: Build MXU (${{ matrix.platform }}-${{ matrix.arch }})
-    needs: meta
+    needs: [meta, build-mxu-gui-macos]
 
     steps:
       - name: Check-out repository
@@ -103,7 +198,16 @@ jobs:
           fileName: "MAA-${{ matrix.platform }}-${{ matrix.arch }}*"
           tag: v${{ env.MAAFW_VERSION }}
           out-file-path: "deps"
-          extract: true
+          extract: ${{ matrix.platform == 'win' }}
+
+      - name: Extract MaaFramework on macOS
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          ARCHIVE=$(find deps -maxdepth 1 -type f -name 'MAA-*.zip' | head -n 1)
+          test -f "$ARCHIVE"
+          unzip -q "$ARCHIVE" -d deps
+          rm -f "$ARCHIVE"
 
       - name: Flatten MaaFramework directory
         shell: bash
@@ -118,7 +222,8 @@ jobs:
           fi
           ls -la deps/
 
-      - name: Download MXU
+      - name: Download MXU (Windows)
+        if: matrix.platform == 'win'
         id: download_mxu
         uses: robinraju/release-downloader@v1
         with:
@@ -128,24 +233,49 @@ jobs:
           out-file-path: "MXU"
           extract: true
 
-      - name: Clean up MXU archive
+      - name: Clean up MXU archive (Windows)
+        if: matrix.platform == 'win'
         shell: bash
         run: |
           ARCHIVE_FILE_PATH="${{ fromJson(steps.download_mxu.outputs.downloaded_files)[0] }}"
           rm -f "${ARCHIVE_FILE_PATH}"
           echo "Archive cleanup command executed for MXU."
 
+      - name: Download MXU GUI artifact (macOS)
+        if: matrix.platform == 'macos'
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: MXU-macos-${{ matrix.arch }}
+          path: MXU
+
+      - name: Extract MXU app bundle (macOS)
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          tar -xzf "MXU/MXU-macos-${{ matrix.arch }}.tar.gz" -C MXU
+          rm -f "MXU/MXU-macos-${{ matrix.arch }}.tar.gz"
+          test -x "MXU/mxu.app/Contents/MacOS/mxu"
+
       - name: Setup Embed Python
         shell: bash
         run: |
-          python tools/setup_embed_python.py
-          
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            python tools/setup_embed_python.py install/python "${{ matrix.py_arch }}"
+          else
+            python3 tools/setup_embed_python.py install/python "${{ matrix.py_arch }}"
+          fi
+
       - name: Install Python Dependencies to Embed Python
         shell: bash
         run: |
-          ./install/python/python.exe install/python/get-pip.py
-          ./install/python/python.exe -m pip install --upgrade pip
-          ./install/python/python.exe -m pip install -r requirements.txt
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            ./install/python/python.exe install/python/get-pip.py
+            ./install/python/python.exe -m pip install --upgrade pip
+            ./install/python/python.exe -m pip install -r requirements.txt
+          else
+            ./install/python/bin/python3 -m pip install --upgrade pip
+            ./install/python/bin/python3 -m pip install -r requirements.txt
+          fi
 
       - name: Setup Node for battle editor
         uses: actions/setup-node@v4
@@ -163,21 +293,42 @@ jobs:
       - name: Create MXU version
         shell: bash
         run: |
-          ./install/python/python.exe tools/install-MXU.py ${{ env.tag }}
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            ./install/python/python.exe tools/install-MXU.py "${{ env.tag }}"
+          else
+            ./install/python/bin/python3 tools/install-MXU.py "${{ env.tag }}"
+          fi
 
       - name: Verify shared MaaFramework runtime
         shell: bash
         run: |
-          env -u MAAFW_BINARY_PATH ./install-mxu/python/python.exe -B -c '
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            PY="./install-mxu/python/python.exe"
+          else
+            PY="./install-mxu/python/bin/python3"
+          fi
+          env -u MAAFW_BINARY_PATH "$PY" -B -c '
           import os
           import sys
           from pathlib import Path
+          import cv2
+          import highspy
+          import numpy
+          import onnxruntime
+          import PIL
+          import psutil
+          from maa.agent.agent_server import AgentServer
           from maa.library import Library
 
-          shared_dir = Path(sys.executable).resolve().parents[1] / "maafw"
+          exe_dir = Path(sys.executable).resolve().parent
+          python_root = exe_dir.parent if exe_dir.name == "bin" else exe_dir
+          shared_dir = python_root.parent / "maafw"
           assert Library.framework_libpath.resolve().parent == shared_dir, Library.framework_libpath
           actual_version = Library.version()
           assert actual_version == "v" + os.environ["MAAFW_VERSION"], actual_version
+          assert Library.agent_server() is not None
+          assert AgentServer is not None
+          print("Verified MaaFramework", actual_version, "at", shared_dir)
           '
 
       - name: Copy MXU executable
@@ -186,13 +337,21 @@ jobs:
           if [ -d "MXU" ]; then
             echo "Copying MXU files to install-mxu directory..."
             mkdir -p install-mxu
-            if [ -f "MXU/mxu.exe" ]; then
+            if [ -d "MXU/mxu.app" ]; then
+              cp -a MXU/mxu.app install-mxu/MaaFgo.app
+              chmod +x install-mxu/MaaFgo.app/Contents/MacOS/mxu
+              test -x install-mxu/打开编队编辑器.command
+            elif [ -f "MXU/mxu.exe" ]; then
               cp MXU/mxu.exe install-mxu/MaaFgo.exe
             elif [ -f "MXU/mxu" ]; then
               cp MXU/mxu install-mxu/MaaFgo
+            else
+              echo "::error::MXU executable or app bundle not found" >&2
+              exit 1
             fi
           else
-            echo "MXU directory not found, skipping copy."
+            echo "::error::MXU directory not found" >&2
+            exit 1
           fi
 
       - name: Get clean version
@@ -203,12 +362,24 @@ jobs:
           version=$(echo "$tag" | sed 's/^v//')
           echo "clean_version=$version" >> $GITHUB_OUTPUT
 
+      - name: Package MXU archive
+        shell: bash
+        run: |
+          mkdir -p dist
+          BASE="${{ env.repo_name }}-${{ matrix.platform }}-${{ matrix.arch }}-v${{ steps.get_version.outputs.clean_version }}-MXU"
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            (cd install-mxu && 7z a -tzip "../dist/${BASE}.zip" .)
+          else
+            tar -czf "dist/${BASE}.tar.gz" -C install-mxu .
+          fi
+          ls -lh dist/
+
       - name: Upload MXU Artifacts
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.repo_name }}-${{ matrix.platform }}-${{ matrix.arch }}-v${{ steps.get_version.outputs.clean_version }}-MXU
-          path: "./install-mxu/*"
-
+          path: "./dist/*"
+          compression-level: 0
 
   build-support-ce:
     name: Build support CE DLC
@@ -314,11 +485,6 @@ jobs:
           name: MaaFGO-SupportCE-DLC-${{ needs.meta.outputs.tag }}
           path: assets/support-ce
 
-      - name: Compress artifacts
-        working-directory: assets/mxu
-        run: |
-          zip -r "MaaFgo-win-x86_64-${RELEASE_TAG}-MXU.zip" .
-
       - name: Add version to Android filenames
         run: |
           for abi in arm64-v8a x86_64; do
@@ -331,6 +497,7 @@ jobs:
         with:
           files: |
             assets/mxu/*.zip
+            assets/mxu/*.tar.gz
             assets/android/*.apk
             assets/support-ce/*.zip
           fail_on_unmatched_files: true

@@ -12,6 +12,7 @@ on:
       - "assets/**"
       - "web/battle-editor/**"
       - "打开编队编辑器.cmd"
+      - "打开编队编辑器.command"
       - ".gitattributes"
       - "**.py"
       - "tests/**"
@@ -27,6 +28,7 @@ on:
       - "assets/**"
       - "web/battle-editor/**"
       - "打开编队编辑器.cmd"
+      - "打开编队编辑器.command"
       - ".gitattributes"
       - "**.py"
       - "tests/**"
@@ -49,9 +51,11 @@ jobs:
           npm --prefix web/battle-editor test
           npm --prefix web/battle-editor run build
   regression:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-14]
         suite: [unit, component]
     steps:
       - uses: actions/checkout@v4
@@ -59,6 +63,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install native dependencies
+        if: runner.os == 'Linux'
         uses: ./.github/actions/install-native-deps
         timeout-minutes: 10
       - name: Install test dependencies
