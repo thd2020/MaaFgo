@@ -122,8 +122,13 @@ class NativeOrtSession:
 
     @staticmethod
     def _default_library():
-        name = "onnxruntime_maa.dll" if sys.platform == "win32" else "libonnxruntime.so"
-        return Path(os.environ["MAAFW_BINARY_PATH"]) / name
+        base = Path(os.environ["MAAFW_BINARY_PATH"])
+        if sys.platform == "win32":
+            return base / "onnxruntime_maa.dll"
+        if sys.platform == "darwin":
+            matches = sorted(base.glob("libonnxruntime*.dylib"))
+            return matches[0] if matches else base / "libonnxruntime.dylib"
+        return base / "libonnxruntime.so"
 
     def _function(self, name, result, args):
         if name not in self.functions:
@@ -246,8 +251,14 @@ def _maafw_library():
     base = os.environ.get("MAAFW_BINARY_PATH")
     if not base:
         return None
-    name = "onnxruntime_maa.dll" if sys.platform == "win32" else "libonnxruntime.so"
-    candidate = Path(base) / name
+    directory = Path(base)
+    if sys.platform == "win32":
+        candidate = directory / "onnxruntime_maa.dll"
+        return candidate if candidate.is_file() else None
+    if sys.platform == "darwin":
+        matches = sorted(p for p in directory.glob("libonnxruntime*.dylib") if p.is_file())
+        return matches[0] if matches else None
+    candidate = directory / "libonnxruntime.so"
     return candidate if candidate.is_file() else None
 
 

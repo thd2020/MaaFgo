@@ -17,12 +17,14 @@ from maa.tasker import Tasker
 import mfaalog
 mfaalog.debug(f"[Agent Init] Root: {AGENT_ROOT}")
 mfaalog.debug(f"[Agent Init] Custom loaded: {os.path.exists(CUSTOM_PATH)}")
-# MaaFwApp 的 Python 运行时不安装 Windows BBC / psutil 依赖。
+# MaaFwApp 的 Python 运行时不安装 Windows BBC / psutil 依赖；
+# 外置 BBchannel 仅限 Windows，macOS / Linux 仅加载跨平台桌面模块。
 IS_ANDROID = sys.platform == "android" or os.environ.get("MAAFGO_PLATFORM") == "android"
-if not IS_ANDROID:
+if sys.platform == "win32":
     import bbc_action
     import bbc_start
     import bbc_stop
+if not IS_ANDROID:
     import chaldea_import_action
     import bbc_to_chaldea_action
     import battle_editor_action

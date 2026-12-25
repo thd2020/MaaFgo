@@ -292,7 +292,7 @@ def adapt_interface(data: dict, assets: Path) -> dict:
     data = copy.deepcopy(data)
     # The local desktop editor is not served by the APK. Keep mobile descriptions
     # free of loopback and local CMD links while preserving unrelated guides.
-    editor_link_markers = ("http://127.0.0.1:18765/", "./打开编队编辑器.cmd")
+    editor_link_markers = ("http://127.0.0.1:18765/", "./打开编队编辑器.cmd", "./打开编队编辑器.command")
 
     def has_editor_link(text):
         decoded = unquote(text).lower()

@@ -565,7 +565,7 @@ class AndroidInterfaceTests(unittest.TestCase):
                 "agent/battle_editor/common_teams.py", "agent/battle_editor/data/grand_quests.json",
                 "agent/battle_editor/data/catalog.json", "agent/battle_editor/data/np_cards.json",
                 "agent/battle_editor/data/ui/media/formation_100100_0123456789abcdef.webp",
-                "打开编队编辑器.cmd",
+                "打开编队编辑器.cmd", "打开编队编辑器.command",
             )
             runtime_files = (
                 "agent/custom/formation_action.py", "agent/custom/bond_completion_action.py",
@@ -587,7 +587,8 @@ class AndroidInterfaceTests(unittest.TestCase):
             android.prepare(root, output)
             for relative in ("web", "agent/battle_editor", "agent/custom/battle_editor_action.py",
                              "resource/base/pipeline/编队与战斗编辑器.json",
-                             "resource/base/pipeline/MXU内置任务.json", "打开编队编辑器.cmd"):
+                             "resource/base/pipeline/MXU内置任务.json",
+                             "打开编队编辑器.cmd", "打开编队编辑器.command"):
                 self.assertFalse((output / relative).exists(), relative)
             for relative in runtime_files:
                 packaged = relative.removeprefix("assets/")

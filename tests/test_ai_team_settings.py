@@ -122,6 +122,30 @@ class TeamSettingsTests(unittest.TestCase):
         self.assertNotIn(marker, repr(options))
         self.assertNotIn(marker, self.config.read_text("utf-8"))
 
+    def test_darwin_falls_back_to_application_support_mxu_config(self):
+        from unittest.mock import patch
+        import agent.battle_editor.ai_team.mxu_secret as mxu_secret
+
+        fake_home = self.root / "fake-home"
+        mac_cfg_dir = fake_home / "Library" / "Application Support" / "MXU" / "config"
+        mac_cfg_dir.mkdir(parents=True)
+        (mac_cfg_dir / "mxu-Maa_Fgo.json").write_text(
+            json.dumps({"globalOptionValues": {
+                "大模型-模型": input_value("model", "mac-model"),
+                "大模型-API 密钥": password_option("Maa.Fgo", self.key),
+            }}),
+            encoding="utf-8",
+        )
+        with (
+            patch.object(mxu_secret.sys, "platform", "darwin"),
+            patch.object(mxu_secret.Path, "home", return_value=fake_home),
+            patch.dict(mxu_secret.os.environ, {}, clear=False),
+        ):
+            mxu_secret.os.environ.pop("PI_USER_DATA_DIR", None)
+            options = mxu_secret.MxuOptions.read(self.root)
+        self.assertEqual(options.provider_config()["model"], "mac-model")
+        self.assertEqual(options.api_key, self.key)
+
 
 class TeamInterfaceTests(unittest.TestCase):
     def test_workshop_is_independent_of_battle_tasks_and_mobile(self):

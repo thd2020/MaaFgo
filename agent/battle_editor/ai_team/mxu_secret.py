@@ -3,8 +3,10 @@ from base64 import b64decode
 from dataclasses import dataclass, field
 from functools import cached_property
 import json
+import os
 from pathlib import Path
 import re
+import sys
 
 
 KEY_HINT = "请在 MXU 设置 → AI 组队 填写 API 密钥"
@@ -31,6 +33,16 @@ class MxuOptions:
             path = (root / "config" / filename).resolve()
             if not path.is_relative_to(root):
                 raise ValueError
+            if not path.is_file() and sys.platform == "darwin":
+                mac_dirs = []
+                if os.environ.get("PI_USER_DATA_DIR"):
+                    mac_dirs.append(Path(os.environ["PI_USER_DATA_DIR"]) / "config")
+                mac_dirs.append(Path.home() / "Library" / "Application Support" / "MXU" / "config")
+                for candidate_dir in mac_dirs:
+                    candidate = candidate_dir / filename
+                    if candidate.is_file():
+                        path = candidate
+                        break
             try:
                 document = json.loads(path.read_text("utf-8-sig"))
             except FileNotFoundError:

@@ -1,7 +1,9 @@
 -r requirements-maafw.txt
-opencv-python-headless
+opencv-python-headless<5.1; sys_platform == "darwin"
+opencv-python-headless; sys_platform != "darwin"
 numpy
 psutil
 highspy
-onnxruntime
+onnxruntime==1.23.2; sys_platform == "darwin"
+onnxruntime; sys_platform != "darwin"
 Pillow

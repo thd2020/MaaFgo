@@ -55,7 +55,7 @@ class MxuPackagingTests(unittest.TestCase):
             "agent/custom/battle_editor_action.py", "agent/custom/bond_matcher.py",
             "agent/chaldea/servant_aliases.py", "agent/battle/card_composer.py",
             "agent/battle/perception/composed_card.py", "agent/battle/perception/wave.py",
-            "打开编队编辑器.cmd", "docs/HTML编队与战斗逻辑工具使用说明.md",
+            "打开编队编辑器.cmd", "打开编队编辑器.command", "docs/HTML编队与战斗逻辑工具使用说明.md",
         ):
             self.write(relative, "fixture")
         for relative in ("agent/custom/servant_list.json", "agent/custom/equip_list.json",
@@ -128,7 +128,7 @@ class MxuPackagingTests(unittest.TestCase):
         interface = json.loads((self.output / "interface.json").read_text("utf-8"))
         self.assertEqual(interface["version"], "v1.2.3-test")
         self.assertEqual(interface["agent"]["child_args"], ["-u", "./agent/main.py"])
-        self.assertTrue((self.output / "打开编队编辑器.cmd").is_file())
+        self.assertTrue((self.output / "打开编队编辑器.cmd").is_file() or (self.output / "打开编队编辑器.command").is_file())
         self.assertTrue((self.output / "tasks/编队与战斗编辑器.json").is_file())
         self.assertTrue((self.output / "options/编队与战斗编辑器.json").is_file())
         for relative in ("options/AI组队.json", "docs/AI组队使用说明.md",
@@ -255,9 +255,16 @@ class MxuPackagingTests(unittest.TestCase):
         mxu.validate_editor_bundle(ROOT)
 
     def test_runtime_requirements_cover_compositor_and_bond_process(self):
-        packages = {line.split("==")[0].split(">=")[0].strip().lower()
-                    for line in (ROOT / "requirements.txt").read_text("utf-8").splitlines()}
-        self.assertTrue({"opencv-python-headless", "numpy", "psutil", "highspy"}.issubset(packages))
+        packages = set()
+        for raw in (ROOT / "requirements.txt").read_text("utf-8").splitlines():
+            entry = raw.split(";", 1)[0].strip()
+            if not entry or entry.startswith(("#", "-r ")):
+                continue
+            name = entry
+            for sep in ("==", ">=", "<=", "~=", "!=", "<", ">"):
+                name = name.split(sep, 1)[0]
+            packages.add(name.strip().lower())
+        self.assertTrue({"opencv-python-headless", "numpy", "psutil", "highspy", "onnxruntime"}.issubset(packages))
 
 
 class MxuPythonPackagingTests(unittest.TestCase):
@@ -321,6 +328,79 @@ class MxuPythonPackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "plugins/format.json"):
             mxu.install_python()
         self.assertFalse((self.output / "python").exists())
+
+
+class MxuDarwinPackagingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="mxu-darwin 中文 ")
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.root = root
+        self.source = root / "install/python"
+        self.output = root / "install-mxu"
+        self.site_packages = Path("lib/python3.12/site-packages")
+        self.record = self.site_packages / "maafw-5.16.1.dist-info/RECORD"
+        self.wheel_files = {
+            "libMaaFramework.dylib": b"framework-dylib",
+            "plugins/libMaaPluginDemo.dylib": b"plugin-dylib",
+        }
+        self.write(self.source / "bin/python3.12", b"standalone python")
+        self.write(self.source / "bin/python3", b"standalone python")
+        self.write(self.source / self.site_packages / "maa/library.py", b"bindings")
+        self.write(self.source / self.record, (
+            "maa/bin/libMaaFramework.dylib,sha256=example,15\n"
+            "maa/bin/plugins/libMaaPluginDemo.dylib,sha256=example,12\n"
+            "maa/library.py,sha256=example,8\n"
+        ).encode())
+        for name, content in self.wheel_files.items():
+            self.write(self.source / self.site_packages / "maa/bin" / name, content)
+            self.write(self.output / "maafw" / name, content)
+        for name, value in (("working_dir", root), ("install_path", self.output)):
+            patcher = patch.object(mxu, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        platform = patch.object(mxu.sys, "platform", "darwin")
+        platform.start()
+        self.addCleanup(platform.stop)
+
+    @staticmethod
+    def write(path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def test_darwin_bundles_one_native_runtime_and_resolves_maafw_from_bin_python(self):
+        mxu.install_python()
+        target = self.output / "python"
+        self.assertFalse((target / self.site_packages / "maa/bin").exists())
+        self.assertTrue((target / self.site_packages / "maa/library.py").is_file())
+        self.assertEqual((target / self.record).read_text("utf-8"), "maa/library.py,sha256=example,8\n")
+
+        startup = target / self.site_packages / "sitecustomize.py"
+        with patch.object(mxu.sys, "executable", str(target / "bin/python3.12")), \
+                patch.dict(os.environ, {"MAAFW_BINARY_PATH": ""}):
+            runpy.run_path(str(startup))
+            self.assertEqual(os.environ["MAAFW_BINARY_PATH"], str(self.output / "maafw"))
+
+    def test_darwin_skips_bbcdll_and_rewrites_cmd_links_in_packaged_tasks(self):
+        self.write(self.root / "bbcdll/_ctypes.pyd", b"win-only")
+        mxu.install_bbcdll()
+        self.assertFalse((self.output / "bbcdll").exists())
+
+        self.write(self.root / "打开编队编辑器.command", b"#!/usr/bin/env bash\n")
+        self.write(self.root / "docs/HTML编队与战斗逻辑工具使用说明.md", b"doc")
+        self.write(self.root / "docs/AI组队使用说明.md", b"doc")
+        mxu.install_chores()
+        self.assertTrue((self.output / "打开编队编辑器.command").is_file())
+        self.assertFalse((self.output / "打开编队编辑器.cmd").exists())
+
+        self.write(
+            self.output / "tasks/editor.json",
+            json.dumps({"task": [{"description": "[启动](./打开编队编辑器.cmd)"}]}, ensure_ascii=False).encode("utf-8"),
+        )
+        mxu._rewrite_darwin_editor_links(self.output)
+        rewritten = (self.output / "tasks/editor.json").read_text("utf-8")
+        self.assertIn("./打开编队编辑器.command", rewritten)
+        self.assertNotIn("打开编队编辑器.cmd", rewritten)
 
 
 if __name__ == "__main__":

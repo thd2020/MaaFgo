@@ -29,9 +29,11 @@ class LocalEditorLinkTest(unittest.TestCase):
                 self.assertIn("](./打开编队编辑器.cmd)", entry["description"])
                 self.assertIn("http://127.0.0.1:18765/", entry["description"])
         self.assertTrue((ROOT / "打开编队编辑器.cmd").is_file())
+        self.assertTrue((ROOT / "打开编队编辑器.command").is_file())
 
     def test_android_removes_local_only_and_legacy_links_at_nested_levels(self):
         for target in ("./打开编队编辑器.cmd", "./" + quote("打开编队编辑器.cmd"),
+                       "./打开编队编辑器.command", "./" + quote("打开编队编辑器.command"),
                        "http://127.0.0.1:18765/"):
             source = {
                 "task": [{"name": "战斗", "option": ["entry"],
@@ -54,7 +56,7 @@ class LocalEditorLinkTest(unittest.TestCase):
         source = android.load_interface(ROOT / "assets")
         result = android.adapt_interface(source, ROOT / "assets")
         serialized = json.dumps(result, ensure_ascii=False)
-        for marker in ("打开编队编辑器.cmd", "127.0.0.1:18765"):
+        for marker in ("打开编队编辑器.cmd", "打开编队编辑器.command", "127.0.0.1:18765"):
             self.assertNotIn(marker, serialized)
 
 

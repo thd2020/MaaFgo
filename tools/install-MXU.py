@@ -101,7 +101,7 @@ def validate_editor_bundle(root, *, packaged=False):
         "agent/custom/battle_editor_action.py", "agent/custom/bond_matcher.py",
         "agent/chaldea/servant_aliases.py", "agent/battle/card_composer.py",
         "agent/battle/perception/composed_card.py", "agent/battle/perception/wave.py",
-        "打开编队编辑器.cmd", "docs/HTML编队与战斗逻辑工具使用说明.md",
+        *_expected_editor_launchers(packaged=packaged), "docs/HTML编队与战斗逻辑工具使用说明.md",
     ):
         required(root / relative)
     for relative in ("agent/custom/servant_list.json", "agent/custom/equip_list.json",
@@ -179,6 +179,27 @@ def validate_editor_bundle(root, *, packaged=False):
         checked_asset(resource / entry["pack"] / "image/CommandCards", entry.get("relative"), entry)
 
 
+def _expected_editor_launchers(*, packaged=False):
+    if not packaged:
+        return ("打开编队编辑器.cmd", "打开编队编辑器.command")
+    if sys.platform == "darwin":
+        return ("打开编队编辑器.command",)
+    return ("打开编队编辑器.cmd",)
+
+
+def _python_layout(source=None):
+    if sys.platform == "win32":
+        return Path("python.exe"), Path("Lib/site-packages"), "MaaFramework.dll"
+    if sys.platform == "darwin":
+        site_packages = Path("lib/python3.12/site-packages")
+        if source is not None:
+            candidates = sorted(Path(source).glob("lib/python3.*/site-packages"))
+            if candidates:
+                site_packages = candidates[0].relative_to(Path(source))
+        return Path("bin/python3"), site_packages, "libMaaFramework.dylib"
+    return None
+
+
 def install_deps():
     """安装 MaaFramework 依赖到 maafw 目录（MXU 要求的目录结构）
 
@@ -198,27 +219,32 @@ def install_deps():
             "*.node",
             "*MaaPiCli*",
         ),
+        symlinks=True,
         dirs_exist_ok=True,
     )
     shutil.copytree(
         working_dir / "deps" / "share" / "MaaAgentBinary",
         install_path / "maafw" / "MaaAgentBinary",
+        symlinks=True,
         dirs_exist_ok=True,
     )
 
 
 def install_python():
-    if sys.platform != "win32":
+    source = working_dir / "install" / "python"
+    layout = _python_layout(source)
+    if layout is None:
         return
 
-    source = working_dir / "install" / "python"
+    exe_rel, site_packages, framework_lib = layout
     target = install_path / "python"
-    site_packages = Path("Lib/site-packages")
     wheel_bin = source / site_packages / "maa" / "bin"
     records = list((source / site_packages).glob("maafw-*.dist-info/RECORD"))
-    if (not (source / "python.exe").is_file() or not (wheel_bin / "MaaFramework.dll").is_file()
+    if (not (source / exe_rel).exists() or not (wheel_bin / framework_lib).exists()
             or len(records) != 1):
-        raise RuntimeError("未找到内嵌 Python 或 maafw 运行库。请先安装 Windows 打包依赖，再重新构建。")
+        raise RuntimeError(
+            f"未找到内嵌 Python 或 maafw 运行库（{sys.platform}）。请先安装对应平台的打包依赖，再重新构建。"
+        )
     if (target / site_packages / "maa" / "bin").exists():
         raise RuntimeError("打包输出中仍有旧版 Python MaaFramework 运行库。请使用空的输出目录重新构建。")
 
@@ -228,14 +254,21 @@ def install_python():
 
     shared_bin = install_path / "maafw"
     for wheel_file in sorted(wheel_bin.rglob("*")):
-        if not wheel_file.is_file():
-            continue
         relative = wheel_file.relative_to(wheel_bin)
         shared_file = shared_bin / relative
-        if not shared_file.is_file() or digest(wheel_file) != digest(shared_file):
+        if wheel_file.is_symlink():
+            if not shared_file.is_symlink() or os.readlink(wheel_file) != os.readlink(shared_file):
+                raise RuntimeError(
+                    f"两份 MaaFramework 的符号链接 {relative.as_posix()} 缺失或目标不一致，无法合并。"
+                    "请使用同一版本的原生发行包和 Python wheel，再重新构建。"
+                )
+            continue
+        if not wheel_file.is_file():
+            continue
+        if not shared_file.is_file() or shared_file.is_symlink() or digest(wheel_file) != digest(shared_file):
             raise RuntimeError(
                 f"两份 MaaFramework 的 {relative.as_posix()} 缺失或内容不一致，无法合并。"
-                "请使用同一版本的 Windows 原生发行包和 Python wheel，再重新构建。"
+                "请使用同一版本的原生发行包和 Python wheel，再重新构建。"
             )
 
     def ignore_wheel_bin(directory, _names):
@@ -244,7 +277,7 @@ def install_python():
     with records[0].open(encoding="utf-8", newline="") as stream:
         remaining = [row for row in csv.reader(stream) if row and not row[0].startswith("maa/bin/")]
 
-    shutil.copytree(source, target, ignore=ignore_wheel_bin, dirs_exist_ok=True)
+    shutil.copytree(source, target, ignore=ignore_wheel_bin, symlinks=True, dirs_exist_ok=True)
     with (target / records[0].relative_to(source)).open("w", encoding="utf-8", newline="") as stream:
         csv.writer(stream, lineterminator="\n").writerows(remaining)
     shutil.copy2(Path(__file__).with_name("mxu_sitecustomize.py"), target / site_packages / "sitecustomize.py")
@@ -292,13 +325,16 @@ def install_resource():
             install_path / "tasks",
             dirs_exist_ok=True,
         )
-    
+
+    if sys.platform == "darwin":
+        _rewrite_darwin_editor_links(install_path)
+
     # 复制 interface.json
     shutil.copy2(
         working_dir / "assets" / "interface.json",
         install_path,
     )
-    
+
     # MXU: bbc_team_config.json 已统一放入 options 目录, 由上方 options 复制覆盖
 
     # 更新 interface.json 中的版本号和 mirrorchyan 配置
@@ -312,13 +348,28 @@ def install_resource():
         json.dump(interface, f, ensure_ascii=False, indent=4)
 
 
+def _rewrite_darwin_editor_links(target_root):
+    for folder in (target_root / "tasks", target_root / "options"):
+        if not folder.exists():
+            continue
+        for json_file in folder.rglob("*.json"):
+            text = json_file.read_text(encoding="utf-8")
+            if "打开编队编辑器.cmd" in text:
+                json_file.write_text(
+                    text.replace("打开编队编辑器.cmd", "打开编队编辑器.command"),
+                    encoding="utf-8",
+                )
+
+
 def install_chores():
-    for file in ["README.md", "LICENSE", "打开编队编辑器.cmd"]:
-        if (working_dir / file).exists():
-            shutil.copy2(
-                working_dir / file,
-                install_path,
-            )
+    launcher = "打开编队编辑器.command" if sys.platform == "darwin" else "打开编队编辑器.cmd"
+    for file in ["README.md", "LICENSE", launcher]:
+        src = working_dir / file
+        if src.exists():
+            dst = install_path / file
+            shutil.copy2(src, dst)
+            if file.endswith(".command"):
+                dst.chmod(0o755)
     # 复制公告文件（MaaUI 欢迎页）
     announcement = working_dir / "assets" / "Announcement.md"
     if announcement.exists():
@@ -356,7 +407,9 @@ def install_agent():
 
 
 def install_bbcdll():
-    """复制 bbcdll 目录（MaaFgo 特有）"""
+    """复制 bbcdll 目录（仅 Windows BBC 外置模式使用）"""
+    if sys.platform != "win32":
+        return
     if (working_dir / "bbcdll").exists():
         shutil.copytree(
             working_dir / "bbcdll",

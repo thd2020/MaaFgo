@@ -79,11 +79,13 @@ npx() {{
 }}
 """
                 result = subprocess.run(
-                    [BASH, "--noprofile", "--norc"], input=stub + script,
-                    capture_output=True, text=True, encoding="utf-8", timeout=10,
+                    [BASH, "--noprofile", "--norc"], input=(stub + script).encode("utf-8"),
+                    capture_output=True, timeout=10,
                 )
-                self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
-                self.assertEqual(result.stdout.count("CHECKER_CALL_"), expected_calls)
+                stdout = result.stdout.decode("utf-8", errors="replace")
+                stderr = result.stderr.decode("utf-8", errors="replace")
+                self.assertEqual(result.returncode, expected_code, stdout + stderr)
+                self.assertEqual(stdout.count("CHECKER_CALL_"), expected_calls)
 
 
 if __name__ == "__main__":

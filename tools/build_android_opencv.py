@@ -174,6 +174,7 @@ def build(abi, ndk, jobs):
         "BUILD_TESTS": "OFF", "BUILD_PERF_TESTS": "OFF", "BUILD_EXAMPLES": "OFF",
         "BUILD_opencv_java": "OFF", "BUILD_ANDROID_PROJECTS": "OFF", "BUILD_ANDROID_EXAMPLES": "OFF",
         "WITH_OPENCL": "OFF", "WITH_IPP": "OFF", "WITH_ITT": "OFF", "WITH_FFMPEG": "OFF",
+        "WITH_KLEIDICV": "OFF",
         "WITH_TIFF": "OFF", "WITH_WEBP": "OFF", "WITH_OPENEXR": "OFF", "WITH_AVIF": "OFF",
         "WITH_JASPER": "OFF", "WITH_QUIRC": "OFF", "WITH_V4L": "OFF",
         "BUILD_JPEG": "ON", "BUILD_PNG": "ON", "BUILD_ZLIB": "ON",
