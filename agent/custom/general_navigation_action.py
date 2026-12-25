@@ -240,10 +240,15 @@ def locate_quest_near(img, tpl_bgr, px, py, radius=LOCAL_RADIUS, min_score=MT_MI
 # ---- 内联自 fallback_navigation(该模块已删除): 素材/坐标加载 + YOLO 检测 + 防误触 ----
 def resolve_quest_dir(root_dir, resource_package, template_path):
     """从运行时 template(map/{英文}/{关卡}.png) 推导导航素材目录
-    素材约定: 日服放 base, 国服放 cn → resource/{base|cn}/image/map/{英文}/"""
+    素材约定: 日服放 base, 国服放 cn → {assets/}resource/{base|cn}/image/map/{英文}/"""
     pkg = "cn" if resource_package == "cn" else "base"
     folder = os.path.dirname(template_path).replace("\\", "/").strip("/")
-    return os.path.join(root_dir, "resource", pkg, "image", *folder.split("/"))
+    parts = [part for part in folder.split("/") if part]
+    packaged = os.path.join(root_dir, "resource", pkg, "image", *parts)
+    if os.path.isdir(packaged):
+        return packaged
+    source = os.path.join(root_dir, "assets", "resource", pkg, "image", *parts)
+    return source if os.path.isdir(source) else packaged
 
 
 def add_small_quest_title(context, quest_dir, params):
@@ -607,10 +612,16 @@ class GeneralNavigationAction(CustomAction):
 
             # 步骤3: 主循环 - 识别 -> 反推 t -> 定向滑动
             for round_idx in range(MAX_ROUNDS):
+                if context.tasker.stopping:
+                    mfaalog.info("[导航] 检测到任务停止信号，中止地图导航")
+                    return CustomAction.RunResult(success=False)
                 t_fresh = False   # 本轮是否成功从有效坐标锚点反推 t(防陈旧 t_xy 驱动预测)
                 mfaalog.info(f"[导航] === 第{round_idx + 1}轮 ===")
                 if round_idx > 0:
                     time.sleep(ROUND_INTERVAL)   # 轮间间隔: 雾气飘动后下一帧画面不同, 提高识别命中
+                    if context.tasker.stopping:
+                        mfaalog.info("[导航] 检测到任务停止信号，中止地图导航")
+                        return CustomAction.RunResult(success=False)
                 img = QuestDetector._norm_img(controller.post_screencap().wait().get())
                 if img is None:
                     mfaalog.error("[导航] 截图失败")
@@ -639,6 +650,9 @@ class GeneralNavigationAction(CustomAction):
                 # 目标在屏 -> 点击进入
                 for (name, sx, sy, _score) in recognized:
                     if name == target_quest:
+                        if context.tasker.stopping:
+                            mfaalog.info("[导航] 检测到任务停止信号，取消点击目标关卡")
+                            return CustomAction.RunResult(success=False)
                         mfaalog.info(f"[导航] 目标[{target_quest}]在屏, 点击 ({sx},{sy})")
                         controller.post_click(sx, sy).wait()
                         return CustomAction.RunResult(success=True)
@@ -668,12 +682,16 @@ class GeneralNavigationAction(CustomAction):
                         mfaalog.error("[导航] 连续空屏达阈值, 无法继续自动进入目标关卡。请保留当前地图截图，并使用客户端“导出日志”反馈。")
                         return CustomAction.RunResult(success=False)
                     if last_dir is not None:
+                        if context.tasker.stopping:
+                            return CustomAction.RunResult(success=False)
                         start = (int(round(SCREEN_CENTER[0] - SWIPE_SIGN * last_dir[0] * SWIPE_DIST)),
                                  int(round(SCREEN_CENTER[1] - SWIPE_SIGN * last_dir[1] * SWIPE_DIST)))
                         end = (int(SCREEN_CENTER[0]), int(SCREEN_CENTER[1]))
                         controller.post_swipe(*start, *end, SWIPE_DURATION).wait()
                         mfaalog.info(f"[导航] 空屏盲滑沿上次方向 ({last_dir[0]:.2f},{last_dir[1]:.2f})")
                     time.sleep(1.5)
+                    if context.tasker.stopping:
+                        return CustomAction.RunResult(success=False)
                     prevent_touch(context)   # 盲滑后检查误触进入关卡
                     continue
 
@@ -722,7 +740,8 @@ class GeneralNavigationAction(CustomAction):
                                      f"靠边不可点, 用真实位置继续滑动居中")
                     # 2) 预测位置附近有 YOLO 框(tag/nametag) -> 目标确实在该区域, 局部模板定位
                     nearby = []
-                    for (bx0, by0, bw0, bh0, _c) in list(nametags) + list(tags):
+                    for box in list(nametags) + list(tags):
+                        bx0, by0, bw0, bh0 = box[:4]
                         if np.hypot(bx0 + bw0 / 2 - p_target[0],
                                     by0 + bh0 / 2 - p_target[1]) < NEAR_RADIUS:
                             nearby.append((int(bx0), int(by0), int(bw0), int(bh0)))
@@ -736,6 +755,8 @@ class GeneralNavigationAction(CustomAction):
                                         and 0 <= by and by + bh <= SCREEN_H)
                             clickable = _in_visible_area(cx, cy) and _icon_in_visible(cx, cy, bw, bh)
                             if complete and clickable:
+                                if context.tasker.stopping:
+                                    return CustomAction.RunResult(success=False)
                                 mfaalog.info(f"[导航] 局部模板匹配定位到位: ({cx},{cy}) score={lscore:.2f}")
                                 controller.post_click(cx, cy).wait()
                                 return CustomAction.RunResult(success=True)
@@ -784,9 +805,13 @@ class GeneralNavigationAction(CustomAction):
                 start = (int(round(SCREEN_CENTER[0] - SWIPE_SIGN * direc[0] * SWIPE_DIST)),
                          int(round(SCREEN_CENTER[1] - SWIPE_SIGN * direc[1] * SWIPE_DIST)))
                 end = (int(SCREEN_CENTER[0]), int(SCREEN_CENTER[1]))
+                if context.tasker.stopping:
+                    return CustomAction.RunResult(success=False)
                 mfaalog.info(f"[导航] 定向滑动 方向 ({direc[0]:.2f},{direc[1]:.2f}) 起点{start}->中心{end}")
                 controller.post_swipe(*start, *end, SWIPE_DURATION).wait()
                 time.sleep(1.5)
+                if context.tasker.stopping:
+                    return CustomAction.RunResult(success=False)
                 prevent_touch(context)   # 滑动后检查误触进入关卡
 
             # 步骤4: 超轮未达目标 -> 失败(无兜底)

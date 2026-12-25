@@ -329,12 +329,16 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
             if self.owner_pid is not None:
                 try:
                     import psutil
-                    process = psutil.Process(self.owner_pid)
-                    alive = process.is_running() and abs(process.create_time() - self.owner_created) <= 0.02 and process.exe() == self.owner_executable
-                    if process.status() == psutil.STATUS_ZOMBIE:
-                        alive = False
-                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                except ImportError:
                     alive = False
+                else:
+                    try:
+                        process = psutil.Process(self.owner_pid)
+                        alive = process.is_running() and abs(process.create_time() - self.owner_created) <= 0.02 and process.exe() == self.owner_executable
+                        if process.status() == psutil.STATUS_ZOMBIE:
+                            alive = False
+                    except (psutil.Error, OSError):
+                        alive = False
                 if not alive:
                     logger.info("MXU 宿主已退出，停止编队编辑服务")
                     self.stop()

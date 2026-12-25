@@ -327,7 +327,7 @@ def _open_editor_locked(
                 child = subprocess.Popen(
                     args, cwd=root, env=environment, stdin=subprocess.DEVNULL,
                     stdout=log_stream, stderr=log_stream, close_fds=True,
-                    creationflags=flags,
+                    creationflags=flags, start_new_session=(os.name != "nt"),
                 )
             # Keep the process handle alive and reap it when it exits, without
             # retaining the launcher or coupling the daemon to a Maa task.

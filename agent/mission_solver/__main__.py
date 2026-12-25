@@ -16,7 +16,11 @@ from .data_loader import get_current_missions, get_free_quests
 from .solver import solve
 
 # 强制 stdout UTF-8
-if sys.stdout.encoding != "utf-8":
+if (
+    sys.stdout is not None
+    and getattr(sys.stdout, "encoding", None) != "utf-8"
+    and hasattr(sys.stdout, "reconfigure")
+):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 

@@ -52,6 +52,7 @@ from formation_action import (
     _visible_servant_list_features,
 )
 from chaldea import fetch_share_data
+from inventory_lock import inventory_lock
 import mfaalog
 from platform_waits import platform_timeout
 
@@ -764,11 +765,47 @@ class CompleteBondFormation(AutoFormationFromChaldea):
 
     def _configure_local_inventories(self):
         """分别启用本地从者/礼装白名单；无效类别独立回退实时扫描。"""
+        if not self.use_local_servant_inventory and not self.use_local_equip_inventory:
+            return
+        try:
+            lock_ctx = inventory_lock(_PLAYER_INVENTORY_DIR)
+        except Exception as exc:
+            mfaalog.warning(f"[羁绊补齐] 无法初始化库存锁，回退实时扫描：{exc}")
+            if self.use_local_servant_inventory:
+                self._focus_user("本地从者库不可用，已回退实时扫描", "orange")
+            if self.use_local_equip_inventory:
+                self._focus_user("本地礼装库不可用，已回退实时扫描", "orange")
+            return
+
+        servant_result = None
+        servant_error = None
+        equip_result = None
+        equip_error = None
+        try:
+            with lock_ctx:
+                if self.use_local_servant_inventory:
+                    try:
+                        servant_result = self._read_player_inventory(
+                            _PLAYER_SERVANTS_PATH, "servants", "servants"
+                        )
+                    except Exception as exc:
+                        servant_error = exc
+                if self.use_local_equip_inventory:
+                    try:
+                        equip_result = self._read_player_inventory(
+                            _PLAYER_EQUIPS_PATH, "equips", "equips"
+                        )
+                    except Exception as exc:
+                        equip_error = exc
+        except Exception as exc:
+            if self.use_local_servant_inventory and servant_result is None and servant_error is None:
+                servant_error = exc
+            if self.use_local_equip_inventory and equip_result is None and equip_error is None:
+                equip_error = exc
+
         if self.use_local_servant_inventory:
-            try:
-                raw_ids, document = self._read_player_inventory(
-                    _PLAYER_SERVANTS_PATH, "servants", "servants"
-                )
+            if servant_result is not None:
+                raw_ids, document = servant_result
                 self.local_servant_ids = raw_ids & set(self.servant_database)
                 unknown = raw_ids - self.local_servant_ids
                 self.owned_servants_by_rarity = {rarity: set() for rarity in range(6)}
@@ -785,17 +822,15 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 )
                 self._focus_user(f"已载入本地从者库：{len(self.local_servant_ids)}名")
                 self._warn_incomplete_local_inventory(document, "从者")
-            except Exception as exc:
+            else:
                 mfaalog.warning(
-                    f"[羁绊补齐] 本地从者库不可用，回退实时扫描：{exc}"
+                    f"[羁绊补齐] 本地从者库不可用，回退实时扫描：{servant_error}"
                 )
                 self._focus_user("本地从者库不可用，已回退实时扫描", "orange")
 
         if self.use_local_equip_inventory:
-            try:
-                raw_ids, document = self._read_player_inventory(
-                    _PLAYER_EQUIPS_PATH, "equips", "equips"
-                )
+            if equip_result is not None:
+                raw_ids, document = equip_result
                 self.local_equip_ids = raw_ids & set(self.equip_database)
                 unknown = raw_ids - self.local_equip_ids
                 if not getattr(self, "prefer_full_equips", False):
@@ -808,9 +843,9 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 )
                 self._focus_user(f"已载入本地礼装库：{len(self.local_equip_ids)}种")
                 self._warn_incomplete_local_inventory(document, "礼装")
-            except Exception as exc:
+            else:
                 mfaalog.warning(
-                    f"[羁绊补齐] 本地礼装库不可用，回退实时扫描：{exc}"
+                    f"[羁绊补齐] 本地礼装库不可用，回退实时扫描：{equip_error}"
                 )
                 self._focus_user("本地礼装库不可用，已回退实时扫描", "orange")
 
@@ -1599,6 +1634,9 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             )
             if round_index == MAX_SCAN_SWIPES:
                 break
+            if image is None:
+                mfaalog.warning(f"[羁绊补齐] {rarity}星库存扫描第 {round_index + 1} 屏截图为空，中止扫描")
+                return None
             x, y, width, height = self._scale_roi(LIST_ROI)
             crop = cv2.cvtColor(image[y:y + height, x:x + width], cv2.COLOR_BGR2GRAY)
             if previous_crop is not None and previous_crop.shape == crop.shape:

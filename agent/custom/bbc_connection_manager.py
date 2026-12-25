@@ -4,9 +4,11 @@ BBC 连接管理器 - 管理 BBC TCP 连接、回调监听、进程启动和模�
 """
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 import logging
@@ -21,6 +23,7 @@ logger = logging.getLogger("BbcConnectionManager")
 BBC_TCP_HOST = "127.0.0.1"
 BBC_TCP_PORT = 25001
 BBC_CALLBACK_PORT = 25002
+_MAX_TCP_MESSAGE_BYTES = 16 * 1024 * 1024
 
 # BBC 路径配置
 AGENT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,6 +70,8 @@ class BbcConnectionManager:
     
     def _cleanup_port(self):
         """清理端口上的旧监听（通过查找并终止占用端口的进程）"""
+        if sys.platform != "win32":
+            return
         try:
             # Windows: 查找占用端口的 PID
             result = subprocess.run(
@@ -74,18 +79,23 @@ class BbcConnectionManager:
                 capture_output=True,
                 text=True,
                 timeout=5,
-                encoding='gbk'  # Windows netstat 输出是 GBK 编码
+                encoding='gbk',  # Windows netstat 输出是 GBK 编码
+                errors='replace',
             )
             
             if not result.stdout:
                 mfaalog.debug("[BbcConnectionManager] netstat 返回空")
                 return
             
+            port_pattern = re.compile(rf":{BBC_CALLBACK_PORT}\b")
+            current_pid = str(os.getpid())
             for line in result.stdout.splitlines():
-                if f':{BBC_CALLBACK_PORT}' in line and 'LISTENING' in line:
+                if port_pattern.search(line) and 'LISTENING' in line:
                     parts = line.strip().split()
                     if len(parts) >= 5:
                         pid = parts[-1]
+                        if pid == current_pid or not pid.isdigit():
+                            continue
                         mfaalog.warning(f"[BbcConnectionManager] 检测到端口 {BBC_CALLBACK_PORT} 被 PID {pid} 占用，终止进程...")
                         try:
                             subprocess.run(['taskkill', '/F', '/PID', pid], 
@@ -135,60 +145,60 @@ class BbcConnectionManager:
             
             try:
                 client_sock, addr = server_sock.accept()
-                client_sock.settimeout(5)
-                
-                # 接收消息
-                length_bytes = self._recv_all(client_sock, 4)
-                if not length_bytes:
-                    client_sock.close()
-                    continue
-                
-                length = struct.unpack('>I', length_bytes)[0]
-                data = self._recv_all(client_sock, length)
-                if not data:
-                    client_sock.close()
-                    continue
-                
-                msg = json.loads(data.decode('utf-8'))
-                
-                # 根据事件类型输出日志
-                event = msg.get('event')
-                if event == 'popup_show':
-                    mfaalog.info(f"[BbcConnectionManager] 收到弹窗: {msg.get('popup_title', '')}")
-                elif event == 'popup_closed':
-                    mfaalog.debug(f"[BbcConnectionManager] 弹窗已关闭: {msg.get('popup_title', '')}")
-                else:
-                    mfaalog.debug(f"[BbcConnectionManager] 收到回调: {msg}")
-                
-                # server_started 只代表 TCP 服务可用；disclaimer_closed 才代表 UI 可以安全操作。
-                if event in ['server_started', 'disclaimer_closed']:
-                    mfaalog.info(f"[BbcConnectionManager] BBC就绪信号: {event}, Event对象ID: {id(self._bbc_ready_event)}, Event状态: {self._bbc_ready_event.is_set()}")
-                    self._bbc_ready_event.set()
-                    mfaalog.info(f"[BbcConnectionManager] 已触发事件, Event状态: {self._bbc_ready_event.is_set()}")
-                    if event == 'disclaimer_closed':
-                        self._bbc_ui_ready_event.set()
-                        mfaalog.info("[BbcConnectionManager] BBC UI 初始化完成")
-                
-                # 放入消息队列
-                with self._queue_lock:
-                    self._message_queue.append(msg)
-                
-                # 触发弹窗回调（如果是弹窗事件）
-                if msg.get('event') == 'popup_show':
-                    mfaalog.info(f"[BbcConnectionManager] 准备触发回调, callback_exists={self._popup_callback is not None}")
-                    if self._popup_callback:
-                        try:
-                            mfaalog.info("[BbcConnectionManager] 开始执行弹窗回调")
-                            self._popup_callback(msg)
-                            mfaalog.info("[BbcConnectionManager] 弹窗回调执行完成")
-                        except Exception as e:
-                            import traceback
-                            mfaalog.error(f"[BbcConnectionManager] 弹窗回调执行失败: {e}")
-                            mfaalog.error(traceback.format_exc())
+                with client_sock:
+                    client_sock.settimeout(5)
+
+                    # 接收消息
+                    length_bytes = self._recv_all(client_sock, 4)
+                    if not length_bytes:
+                        continue
+
+                    length = struct.unpack('>I', length_bytes)[0]
+                    if length <= 0 or length > _MAX_TCP_MESSAGE_BYTES:
+                        mfaalog.warning(f"[BbcConnectionManager] 回调消息长度异常: {length}")
+                        continue
+                    data = self._recv_all(client_sock, length)
+                    if not data:
+                        continue
+
+                    msg = json.loads(data.decode('utf-8'))
+
+                    # 根据事件类型输出日志
+                    event = msg.get('event')
+                    if event == 'popup_show':
+                        mfaalog.info(f"[BbcConnectionManager] 收到弹窗: {msg.get('popup_title', '')}")
+                    elif event == 'popup_closed':
+                        mfaalog.debug(f"[BbcConnectionManager] 弹窗已关闭: {msg.get('popup_title', '')}")
                     else:
-                        mfaalog.warning("[BbcConnectionManager] 弹窗回调未设置")
-                
-                client_sock.close()
+                        mfaalog.debug(f"[BbcConnectionManager] 收到回调: {msg}")
+
+                    # server_started 只代表 TCP 服务可用；disclaimer_closed 才代表 UI 可以安全操作。
+                    if event in ['server_started', 'disclaimer_closed']:
+                        mfaalog.info(f"[BbcConnectionManager] BBC就绪信号: {event}, Event对象ID: {id(self._bbc_ready_event)}, Event状态: {self._bbc_ready_event.is_set()}")
+                        self._bbc_ready_event.set()
+                        mfaalog.info(f"[BbcConnectionManager] 已触发事件, Event状态: {self._bbc_ready_event.is_set()}")
+                        if event == 'disclaimer_closed':
+                            self._bbc_ui_ready_event.set()
+                            mfaalog.info("[BbcConnectionManager] BBC UI 初始化完成")
+
+                    # 放入消息队列
+                    with self._queue_lock:
+                        self._message_queue.append(msg)
+
+                    # 触发弹窗回调（如果是弹窗事件）
+                    if msg.get('event') == 'popup_show':
+                        mfaalog.info(f"[BbcConnectionManager] 准备触发回调, callback_exists={self._popup_callback is not None}")
+                        if self._popup_callback:
+                            try:
+                                mfaalog.info("[BbcConnectionManager] 开始执行弹窗回调")
+                                self._popup_callback(msg)
+                                mfaalog.info("[BbcConnectionManager] 弹窗回调执行完成")
+                            except Exception as e:
+                                import traceback
+                                mfaalog.error(f"[BbcConnectionManager] 弹窗回调执行失败: {e}")
+                                mfaalog.error(traceback.format_exc())
+                        else:
+                            mfaalog.warning("[BbcConnectionManager] 弹窗回调未设置")
             except socket.timeout:
                 continue
             except Exception as e:
@@ -236,22 +246,10 @@ class BbcConnectionManager:
     
     def connect_tcp(self, timeout: int = 10) -> bool:
         """建立 TCP 连接"""
+        if self.is_connected():
+            return True
         with self._state_lock:
-            if self._state['connected'] and self._tcp_sock:
-                sock = self._tcp_sock
-            else:
-                sock = None
-
-        if sock is not None:
-            # 测试连接是否仍然有效（与命令事务串行化，避免与 send_command 交叉）
-            with self._cmd_lock:
-                try:
-                    sock.settimeout(1)
-                    sock.send(b'\x00\x00\x00\x00')  # 空消息测试
-                    return True
-                except:
-                    with self._state_lock:
-                        self._disconnect_tcp()
+            self._disconnect_tcp()
         
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -305,17 +303,29 @@ class BbcConnectionManager:
                 
                 length_bytes = self._recv_all(sock, 4)
                 if not length_bytes:
+                    with self._state_lock:
+                        self._disconnect_tcp()
                     return {'success': False, 'error': 'Connection closed'}
                 
                 length = struct.unpack('>I', length_bytes)[0]
+                if length <= 0 or length > _MAX_TCP_MESSAGE_BYTES:
+                    with self._state_lock:
+                        self._disconnect_tcp()
+                    return {'success': False, 'error': f'Invalid response length: {length}'}
                 response_data = self._recv_all(sock, length)
                 if not response_data:
+                    with self._state_lock:
+                        self._disconnect_tcp()
                     return {'success': False, 'error': 'No response data'}
                 
                 return json.loads(response_data.decode('utf-8'))
             except socket.timeout:
+                with self._state_lock:
+                    self._disconnect_tcp()
                 return {'success': False, 'error': f'Timeout (cmd={cmd})'}
             except Exception as e:
+                with self._state_lock:
+                    self._disconnect_tcp()
                 mfaalog.error(f"[BbcConnectionManager] 发送命令失败: {e}")
                 return {'success': False, 'error': str(e)}
             finally:
@@ -326,18 +336,17 @@ class BbcConnectionManager:
                     except OSError:
                         pass  # socket 可能已断开/关闭，忽略恢复失败
     
-    def _recv_all(self, sock: socket.socket, n: int) -> bytes:
-        """接收指定字节数"""
-        data = b''
-        while len(data) < n:
-            try:
-                packet = sock.recv(n - len(data))
-                if not packet:
-                    return None
-                data += packet
-            except:
+    def _recv_all(self, sock: socket.socket, n: int) -> Optional[bytes]:
+        """接收指定字节数；对端关闭返回 None，超时或网络异常向上抛出。"""
+        chunks = []
+        received = 0
+        while received < n:
+            packet = sock.recv(n - received)
+            if not packet:
                 return None
-        return data
+            chunks.append(packet)
+            received += len(packet)
+        return b"".join(chunks)
     
     def is_connected(self) -> bool:
         """检查TCP连接是否有效"""
@@ -349,6 +358,7 @@ class BbcConnectionManager:
         # 命令锁：与 send_command 串行化，避免连接测试与命令发送交叉
         with self._cmd_lock:
             # 测试连接是否仍然可用
+            original_timeout = None
             try:
                 original_timeout = sock.gettimeout()
                 sock.settimeout(1)
@@ -358,19 +368,32 @@ class BbcConnectionManager:
 
                 length_bytes = self._recv_all(sock, 4)
                 if not length_bytes:
+                    with self._state_lock:
+                        self._disconnect_tcp()
                     return False
 
                 length = struct.unpack('>I', length_bytes)[0]
+                if length <= 0 or length > _MAX_TCP_MESSAGE_BYTES:
+                    with self._state_lock:
+                        self._disconnect_tcp()
+                    return False
                 response_data = self._recv_all(sock, length)
                 if not response_data:
+                    with self._state_lock:
+                        self._disconnect_tcp()
                     return False
 
-                sock.settimeout(original_timeout)
                 return True
-            except:
+            except Exception:
                 with self._state_lock:
                     self._disconnect_tcp()
                 return False
+            finally:
+                if original_timeout is not None:
+                    try:
+                        sock.settimeout(original_timeout)
+                    except OSError:
+                        pass
     
     def ensure_connected(self, timeout: int = 5) -> bool:
         """确保连接有效，无效则重连"""
@@ -433,29 +456,33 @@ class BbcConnectionManager:
     
     def _launch_bbc(self):
         """启动BBC进程"""
+        if sys.platform != "win32":
+            mfaalog.error("[BbcConnectionManager] 外置 BBchannel 仅支持 Windows，请使用原生自动战斗")
+            return None
         if not os.path.exists(BBC_EXE_PATH):
             mfaalog.error(f"[BbcConnectionManager] BBC可执行文件不存在: {BBC_EXE_PATH}")
             return None
         
         bbc_dir = os.path.dirname(BBC_EXE_PATH)
         _is_debug = BBC_EXE_PATH.endswith('_debug.exe')
-        _creation_flags = subprocess.CREATE_NEW_CONSOLE if _is_debug else 0
+        _creation_flags = getattr(subprocess, 'CREATE_NEW_CONSOLE', 0) if _is_debug else 0
         
         mfaalog.info(f"[BbcConnectionManager] 启动BBC: {BBC_EXE_PATH}")
         mfaalog.info(f"[BbcConnectionManager] 调试模式: {_is_debug}, 工作目录: {bbc_dir}")
         
         try:
-            # 重定向输出到文件
-            stdout_file = open(os.path.join(bbc_dir, 'bbc_stdout.log'), 'w', encoding='utf-8')
-            stderr_file = open(os.path.join(bbc_dir, 'bbc_stderr.log'), 'w', encoding='utf-8')
-            
-            proc = subprocess.Popen(
-                [BBC_EXE_PATH],
-                cwd=bbc_dir,
-                creationflags=_creation_flags,
-                stdout=stdout_file,
-                stderr=stderr_file
-            )
+            # 重定向输出到文件；子进程继承句柄后立即关闭父进程句柄避免泄漏/锁定日志。
+            with (
+                open(os.path.join(bbc_dir, 'bbc_stdout.log'), 'w', encoding='utf-8') as stdout_file,
+                open(os.path.join(bbc_dir, 'bbc_stderr.log'), 'w', encoding='utf-8') as stderr_file,
+            ):
+                proc = subprocess.Popen(
+                    [BBC_EXE_PATH],
+                    cwd=bbc_dir,
+                    creationflags=_creation_flags,
+                    stdout=stdout_file,
+                    stderr=stderr_file
+                )
             mfaalog.info(f"[BbcConnectionManager] BBC进程已启动，PID: {proc.pid}")
             
             with self._state_lock:

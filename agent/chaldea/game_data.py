@@ -104,8 +104,8 @@ def _ensure_cache_loaded() -> None:
         url = f"{ATLAS_API}/export/CN/nice_servant.json"
         logger.info(f"[Chaldea] 加载从者名称缓存: {url}")
         req = urllib.request.Request(url, headers={"User-Agent": "MaaFgo/1.0"})
-        resp = urllib.request.urlopen(req, timeout=30, context=ctx)
-        data = json.loads(resp.read().decode("utf-8"))
+        with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
         for svt in data:
             svt_id = svt.get("id")
             name = svt.get("name")
@@ -122,8 +122,8 @@ def _ensure_cache_loaded() -> None:
     try:
         url = f"{ATLAS_API}/export/CN/nice_equip.json"
         req = urllib.request.Request(url, headers={"User-Agent": "MaaFgo/1.0"})
-        resp = urllib.request.urlopen(req, timeout=30, context=ctx)
-        data = json.loads(resp.read().decode("utf-8"))
+        with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
         for eq in data:
             eq_id = eq.get("id")
             eq_name = eq.get("name")
