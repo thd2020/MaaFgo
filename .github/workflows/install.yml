@@ -67,7 +67,7 @@ jobs:
 
   build-mxu-gui-macos:
     name: Build MXU GUI (macos-aarch64)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout MXU-scan_select-
         uses: actions/checkout@v6
@@ -167,7 +167,7 @@ jobs:
             platform: win
             arch: x86_64
             py_arch: amd64
-          - os: macos-14
+          - os: macos-latest
             platform: macos
             arch: aarch64
             py_arch: arm64
