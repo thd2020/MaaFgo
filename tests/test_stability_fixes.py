@@ -337,6 +337,20 @@ class MfaalogAndEditorLifecycleTests(unittest.TestCase):
             server.monitor()
         self.assertEqual(stopped, [True])
 
+    def test_editor_server_bind_skips_blocking_getfqdn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            web = root / "assets" / "web" / "battle-editor"
+            web.mkdir(parents=True)
+            (web / "index.html").write_text("<!doctype html><title>test</title>", encoding="utf-8")
+            with patch("socket.getfqdn", side_effect=AssertionError("must not call getfqdn")):
+                server = EditorHTTPServer(root, 0)
+            try:
+                self.assertEqual(server.server_name, "127.0.0.1")
+                self.assertGreater(server.server_port, 0)
+            finally:
+                server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

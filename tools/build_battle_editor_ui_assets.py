@@ -124,7 +124,9 @@ class AssetBuilder:
         if source_kind not in ("fgo-dump", "atlas-cache"):
             raise ValueError("Expected fgo-dump or atlas-cache image sources")
         self.source_kind = source_kind
-        self.project, self.source, self.cache, self.output = project, source, cache, output
+        self.project, self.source, self.cache, self.output = (
+            project.resolve(), source.resolve(), cache.resolve(), output.resolve()
+        )
         self.media = output / "media"
         self.media.mkdir(parents=True, exist_ok=True)
         previous = read_json(output / "manifest.json", {})

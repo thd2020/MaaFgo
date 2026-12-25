@@ -9,6 +9,7 @@ import mimetypes
 import os
 import re
 import secrets
+import socketserver
 import subprocess
 import sys
 import threading
@@ -58,6 +59,14 @@ class EditorHTTPServer(ThreadingHTTPServer):
     # POSIX needs SO_REUSEADDR to restart while closed HTTP sockets are in
     # TIME_WAIT. Keep Windows' existing bind behavior; never enable SO_REUSEPORT.
     allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        # Loopback-only server: skip HTTPServer's socket.getfqdn("127.0.0.1"),
+        # which can stall startup for ~10s on macOS reverse-DNS/mDNS lookups.
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
 
     def __init__(self, root: str | Path, port: int = DEFAULT_PORT, *, owner_pid: int | None = None, owner_created: float | None = None, idle_timeout: float = 3600, require_project_binding: bool = False):
         if owner_pid is not None and owner_created is None:

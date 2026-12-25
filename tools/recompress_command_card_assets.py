@@ -58,6 +58,7 @@ def inventory(project):
 
 
 def stage(project, source_index, run, workers=4):
+    project = Path(project).resolve()
     sources = json.loads(source_index.read_text('utf8'))['sources']
     documents, jobs = inventory(project)
     run.mkdir(parents=True, exist_ok=False)
