@@ -1,4 +1,5 @@
 """Chaldea footer routing accepts labeled, stable IDs and never other numbers."""
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -121,7 +122,10 @@ class ChaldeaImageTests(unittest.TestCase):
                     (directory / name).write_bytes(b'fixture')
                 with patch('agent.battle_editor.chaldea_image._Reader') as reader:
                     self.assertIs(_reader(temporary), reader.return_value)
-                    reader.assert_called_once_with(directory / 'rec.onnx', directory / 'keys.txt')
+                    reader.assert_called_once()
+                    actual_model, actual_keys = reader.call_args.args
+                    self.assertTrue(os.path.samefile(actual_model, directory / 'rec.onnx'))
+                    self.assertTrue(os.path.samefile(actual_keys, directory / 'keys.txt'))
 
     def test_reader_uses_shared_session_entry(self):
         from types import SimpleNamespace

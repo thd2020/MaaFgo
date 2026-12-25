@@ -25,7 +25,7 @@ class BundledBattlePresetTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = Path(directory.name).resolve()
         self.cache = self.root / "config/Battle"
         for name, value in (("CACHE_DIR", str(self.cache)),
                             ("__file__", str(self.root / "agent/chaldea/__init__.py"))):

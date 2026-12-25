@@ -191,7 +191,7 @@ class BondActionSettlementTests(unittest.TestCase):
     """按实际出击号位合并梦火、换人及停止证据。3 号位为助战。"""
 
     def setUp(self):
-        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(action, "Path", side_effect=lambda value: self.tmp / value))
         self.ctx = Context(mode="off", root=8015)
         self.config = self.ctx.nodes[action.CONFIG_NODE]["attach"]

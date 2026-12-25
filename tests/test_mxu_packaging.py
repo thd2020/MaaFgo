@@ -271,7 +271,7 @@ class MxuPythonPackagingTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="mxu-runtime 中文 ")
         self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
+        root = Path(temp.name).resolve()
         self.source = root / "install/python"
         self.output = root / "install-mxu"
         self.site_packages = Path("Lib/site-packages")
@@ -334,7 +334,7 @@ class MxuDarwinPackagingTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="mxu-darwin 中文 ")
         self.addCleanup(temp.cleanup)
-        root = Path(temp.name)
+        root = Path(temp.name).resolve()
         self.root = root
         self.source = root / "install/python"
         self.output = root / "install-mxu"
